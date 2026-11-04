@@ -1,38 +1,21 @@
-# Week 3: Explain it
+# Week 5: Explain it
 
-## 1. Using the array index as `:key` while filtering
+## 1. Refreshing on `/events/2`
 
-Vue uses the key to decide which component instance belongs to which item. With the index as key, filtering
-shifts events into different positions, but the card *instances* stay at the same index and only get new props.
-So the local state of a card (for example an open details panel) stays at position 0 and now appears on a
-different event. With `:key="e.id"` Vue moves, keeps or removes the correct instance, so the state follows its event.
+In development the Vite dev server answered. It has a history-API fallback: when a path matches no real file, it sends back `index.html`, and then Vue Router reads the URL and shows the right page. After deployment the production server (nginx, Apache, a static host) must do the same: for any path that is not a real file, return `index.html` with status 200 (for example `try_files $uri /index.html;` in nginx). Without it, a refresh on `/events/2` asks the server for a file that does not exist and gets a 404.
 
-## 2. Why `visible` is a computed and not a function in the template
+## 2. Can a student still create an event?
 
-A computed is cached: Vue tracks that it depends on `props.events`, `search` and `category`, and only recalculates
-when one of them changes. A function called from the template runs again on every re-render of the component,
-even when the re-render was caused by something unrelated. When I type in the search box, `search` changes,
-so the computed recalculates once per keystroke and every place that uses `visible` (the count and the `v-for`)
-reads the same cached result instead of filtering the list several times.
+Yes. The guard only runs in the browser, so it is a convenience for honest users. A student can skip the UI and send `curl -X POST http://localhost:3000/events -H "Content-Type: application/json" -d '{...}'`, or switch the role in the header, which is just a value in a Pinia store. The server must stop them: it has to check on every `POST /events` that the caller is logged in and is an organiser (and validate the body again). This comes with authentication in week 8.
 
-## 3. Why EventCard emits `book` instead of changing `event.booked`
+## 3. Why `watch(id, { immediate: true })` and not `onMounted`
 
-First, props are read-only: the event belongs to `App`, so a child changing it breaks one-way data flow and Vue
-warns about it. Second, the card cannot know all the rules of booking: `App` is the one that checks there is
-still a seat, updates `myBookings` and saves to localStorage. Emitting keeps the card a reusable, simple component
-("the user wants to book event 7") and keeps every change to the data in one place, which is easier to debug.
+When you go from `/events/2` to `/events/3`, Vue Router reuses the same `EventDetailPage` component instance and only changes the `id` prop. `onMounted` runs once, so the page would keep showing event 2 (or load nothing) while the URL says 3. The watcher runs again for every new id, and `immediate: true` makes it also run for the first one, so it covers the first load too.
 
-## 4. `const { booked } = reactive(event); booked++` does not update the page
+## 4. Why `storeToRefs(store)` and not `const { events } = store`
 
-Reactivity in Vue works through the Proxy returned by `reactive()`: only reads and writes *on that object*
-(`state.booked++`) are tracked and trigger updates. Destructuring copies the current value of `booked` into a
-plain local number, so the connection to the proxy is lost. `booked++` only changes that local variable,
-and the reactive object, and therefore the page, never sees it. Use `state.booked++` or `toRefs()` instead.
+A Pinia store is a reactive object. Destructuring copies the current value of `events` into a plain local variable, so it never updates when the store changes (the page would stay empty after `fetchAll`). `storeToRefs` turns the state and getters into refs that stay linked to the store, so the template updates. Actions such as `fetchAll` are plain functions and can be destructured directly.
 
-## 5. Where `myBookings` lives, and why not in EventCard or EventList
+## 5. What if the PATCH fails after the POST?
 
-`myBookings` lives in `App.vue`, the component that owns the events and shows the booking count in the header.
-State should live in the lowest common parent of every component that needs it: the header (in App) reads it
-and the booking (handled in App) changes it. If it lived in an `EventCard`, each card would have its own copy
-and it would disappear when the card is filtered out; in `EventList` the header could not read it, and it
-would be reset whenever the list is unmounted.
+The booking is saved but the event's `booked` count is not increased, so the data is inconsistent: the user holds seats that the event still shows as free, and it can be overbooked. The server should do both changes in one atomic step: a single `POST /bookings` endpoint that, inside a database transaction, checks the free seats, inserts the booking and updates the seat count, so either both happen or neither does. The server also decides the seat count, not the client.
