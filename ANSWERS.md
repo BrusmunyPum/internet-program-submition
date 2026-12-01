@@ -1,21 +1,21 @@
-# Week 5: Explain it
+# Week 6: Explain it
 
-## 1. Refreshing on `/events/2`
+## 1. `DELETE /events/2` returns 204 and then 404 — is `DELETE` still idempotent?
 
-In development the Vite dev server answered. It has a history-API fallback: when a path matches no real file, it sends back `index.html`, and then Vue Router reads the URL and shows the right page. After deployment the production server (nginx, Apache, a static host) must do the same: for any path that is not a real file, return `index.html` with status 200 (for example `try_files $uri /index.html;` in nginx). Without it, a refresh on `/events/2` asks the server for a file that does not exist and gets a 404.
+Yes, `DELETE` is still idempotent. An operation is idempotent when sending the same request once or multiple times leaves the **server state** in the same final condition: after event `2` is deleted on the first call, repeating `DELETE /events/2` keeps event `2` absent without deleting any other resource. Idempotency applies to the resulting state on the server rather than requiring every repeated call to return the exact same HTTP status code (204 on the first deletion, 404 once the resource is already gone).
 
-## 2. Can a student still create an event?
+## 2. Which program blocks cross-origin responses without CORS, and why can `curl` read them?
 
-Yes. The guard only runs in the browser, so it is a convenience for honest users. A student can skip the UI and send `curl -X POST http://localhost:3000/events -H "Content-Type: application/json" -d '{...}'`, or switch the role in the header, which is just a value in a Pinia store. The server must stop them: it has to check on every `POST /events` that the caller is logged in and is an organiser (and validate the body again). This comes with authentication in week 8.
+The **web browser** running the Vue app on port 5173 blocks frontend JavaScript from reading the response when CORS headers (configured via `app.enableCors` in `src/setup.ts`) are missing. Because `http://localhost:5173` and `http://localhost:3000` use different ports, the browser enforces the Same-Origin Policy and hides the response unless `Access-Control-Allow-Origin` allows `http://localhost:5173`. `curl` is a command-line HTTP client rather than a browser, so it does not enforce CORS and can read the server's response directly.
 
-## 3. Why `watch(id, { immediate: true })` and not `onMounted`
+## 3. Who creates `EventsService`, when, and how many are created?
 
-When you go from `/events/2` to `/events/3`, Vue Router reuses the same `EventDetailPage` component instance and only changes the `id` prop. `onMounted` runs once, so the page would keep showing event 2 (or load nothing) while the URL says 3. The watcher runs again for every new id, and `immediate: true` makes it also run for the first one, so it covers the first load too.
+NestJS's dependency injection (DI) container creates `EventsService` automatically because the class is decorated with `@Injectable()` and listed in `EventsModule`'s `providers` array. It is instantiated once during application startup when NestJS initializes its modules (`NestFactory.create(AppModule)` in `src/main.ts`, or `app.init()` in tests). Because NestJS providers default to singleton scope, only **one** shared `EventsService` instance is created and injected into both `EventsController` and `BookingsService`, so both operate on the same in-memory `events` list.
 
-## 4. Why `storeToRefs(store)` and not `const { events } = store`
+## 4. Which line refuses `"booked": 50`, and what happens without it?
 
-A Pinia store is a reactive object. Destructuring copies the current value of `events` into a plain local variable, so it never updates when the store changes (the page would stay empty after `fetchAll`). `storeToRefs` turns the state and getters into refs that stay linked to the store, so the template updates. Actions such as `fetchAll` are plain functions and can be destructured directly.
+Line 9 of `src/setup.ts`, `forbidNonWhitelisted: true` inside `new ValidationPipe(...)`, refuses the request with HTTP 400 (`property booked should not exist`) because `booked` is not defined on `CreateEventDto`. Without `forbidNonWhitelisted: true` (while `whitelist: true` stays on), `ValidationPipe` silently strips `booked` from the DTO, so `POST /events` returns `201` with `booked: 0` instead of rejecting the extra field. If `whitelist: true` were also removed, `booked: 50` would reach the service—and while `EventsService.create` overwrites it with `booked: 0`, `EventsService.update` (`PATCH /events/:id`) uses `Object.assign(event, updates)` and would let clients overwrite `booked`.
 
-## 5. What if the PATCH fails after the POST?
+## 5. Why is "not enough seats" in `BookingsService` instead of the controller or Vue form?
 
-The booking is saved but the event's `booked` count is not increased, so the data is inconsistent: the user holds seats that the event still shows as free, and it can be overbooked. The server should do both changes in one atomic step: a single `POST /bookings` endpoint that, inside a database transaction, checks the free seats, inserts the booking and updates the seat count, so either both happen or neither does. The server also decides the seat count, not the client.
+Checking seat availability only in the Vue form is unsafe because browser validation can be bypassed easily with `curl`, REST Client, or modified requests, so the server must enforce capacity limits authoritatively. Placing the rule in `BookingsService` instead of `BookingsController` separates HTTP transport details (routes, pipes, status codes) from business logic and state mutations. This keeps the controller thin, ensures consistent enforcement across all callers, and allows `BookingsService` to be unit-tested directly without starting an HTTP server.
